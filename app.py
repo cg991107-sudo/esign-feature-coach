@@ -223,6 +223,13 @@ CREATE TABLE IF NOT EXISTS scenario_learning_records (
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (scenario_id) REFERENCES industry_scenarios(id)
 );
+CREATE TABLE IF NOT EXISTS app_settings (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    ai_api_key TEXT,
+    ai_base_url TEXT DEFAULT 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    ai_model TEXT DEFAULT 'qwen-plus'
+);
+INSERT OR IGNORE INTO app_settings(id) VALUES(1);
 """
 
 # Postgres 版建表语句：AUTOINCREMENT -> SERIAL；时间默认值改用 to_char(now(), ...)
@@ -315,6 +322,13 @@ CREATE TABLE IF NOT EXISTS scenario_learning_records (
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (scenario_id) REFERENCES industry_scenarios(id)
 );
+CREATE TABLE IF NOT EXISTS app_settings (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    ai_api_key TEXT,
+    ai_base_url TEXT DEFAULT 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    ai_model TEXT DEFAULT 'qwen-plus'
+);
+INSERT OR IGNORE INTO app_settings(id) VALUES(1);
 """
 
 
@@ -662,6 +676,66 @@ def delete_user(uid):
     db.commit()
     flash("已删除用户", "info")
     return redirect(url_for("users_page"))
+
+
+# ---------- 路由：AI 中转站设置（仅管理员） ----------
+
+@app.route("/settings", methods=["GET"])
+@require_role("admin")
+def settings_page():
+    """AI 中转站配置页：支持在页面上配置 Base URL / Model / API Key，所有 AI 功能使用此中转站。"""
+    u = current_user()
+    db = get_db()
+    row = db.execute("SELECT * FROM app_settings WHERE id=1").fetchone()
+    if not row:
+        row = {"ai_api_key": None, "ai_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+               "ai_model": "qwen-plus"}
+    # 预览时脱敏显示 key（保留前4+星号）
+    preview_key = ""
+    raw_key = row.get("ai_api_key") or ""
+    if len(raw_key) >= 8:
+        preview_key = raw_key[:4] + "****" + raw_key[-4:]
+    elif raw_key:
+        preview_key = "****"
+    return render_template("settings.html", u=u, ai_base_url=row.get("ai_base_url") or "",
+                           ai_model=row.get("ai_model") or "",
+                           preview_key=preview_key, has_key=bool(raw_key))
+
+
+@app.route("/api/settings/save", methods=["POST"])
+@require_role("admin")
+def save_ai_settings():
+    """保存 AI 中转站配置到数据库。"""
+    db = get_db()
+    base_url = (request.form.get("ai_base_url") or "").strip()
+    model = (request.form.get("ai_model") or "").strip()
+    api_key = (request.form.get("ai_api_key") or "").strip()
+    if not base_url:
+        flash("Base URL 不能为空", "danger")
+        return redirect(url_for("settings_page"))
+    db.execute("""INSERT INTO app_settings(id, ai_api_key, ai_base_url, ai_model) VALUES(1, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET ai_api_key=excluded.ai_api_key,
+                  ai_base_url=excluded.ai_base_url, ai_model=excluded.ai_model""",
+               (api_key, base_url, model))
+    db.commit()
+    flash("AI 中转站配置已保存", "success")
+    return redirect(url_for("settings_page"))
+
+
+@app.route("/api/settings/test", methods=["POST"])
+@require_login
+def api_settings_test():
+    """前端测试按钮：用当前 DB 配置发一次极小请求，验证 AI 连通性。"""
+    from ai_helper import refresh_ai_cache, get_ai_config_summary, ai_test_from_db
+    try:
+        db = get_db()
+        refresh_ai_cache(db)  # 先从 DB 刷新缓存
+        result = ai_test_from_db()
+        if result.get("ok"):
+            session["_test_result"] = result
+        return jsonify(result), 200
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"测试失败: {str(e)}"}), 500
 
 
 # ---------- 路由：功能清单 ----------
@@ -1930,6 +2004,17 @@ def seed_data():
 
 
 # ---------- 启动 ----------
+
+# 每次请求前刷新 AI 中转站配置缓存（确保页面保存后立即生效）
+@app.before_request
+def _refresh_ai_cfg():
+    if session.get("uid") is not None:  # 已登录才查询 DB
+        try:
+            db = get_db()
+            from ai_helper import refresh_ai_cache
+            refresh_ai_cache(db)
+        except Exception:
+            pass
 
 # ai-hub 知识库缓存目录（指向数据持久化目录）
 try:

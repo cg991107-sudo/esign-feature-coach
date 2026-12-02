@@ -75,6 +75,7 @@
           <li class="nav-item"><a class="nav-link px-3" href="{{url_for('ranking_page')}}"><i class="bi bi-bar-chart-fill"></i> 排行榜</a></li>
           {% if u and u.role=='admin' %}
           <li class="nav-item"><a class="nav-link px-3" href="{{url_for('users_page')}}"><i class="bi bi-shield-lock"></i> 用户管理</a></li>
+          <li class="nav-item"><a class="nav-link px-3" href="{{url_for('settings_page')}}"><i class="bi bi-gear-fill"></i> AI中转站设置</a></li>
           {% endif %}
         </ul>
         {% if u %}

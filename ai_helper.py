@@ -18,13 +18,90 @@ import urllib.error
 from difflib import SequenceMatcher
 
 
-# 最近一次 AI 调用的状态（供前端/调试展示）
+# ---------- AI 中转站配置缓存（由 app.py 的 before_request 注入）----------
+# 结构：{"api_key": str|None, "base_url": str, "model": str}
+# 优先级：DB > 环境变量 > 默认值
+_AI_CFG_CACHE = None
+
 _LAST_AI_STATUS = {"ok": False, "msg": "尚未调用"}
 
 
 def get_ai_status():
     """返回最近一次 AI 调用状态，供前端展示「AI 是否可用」。"""
     return dict(_LAST_AI_STATUS)
+
+
+def refresh_ai_cache(db):
+    """尝试从 app_settings 表加载最新配置到内存；失败则设为 None。"""
+    global _AI_CFG_CACHE
+    if db is None:
+        return
+    try:
+        row = db.execute(
+            "SELECT ai_api_key, ai_base_url, ai_model FROM app_settings WHERE id=1"
+        ).fetchone()
+        if row and (row.get("ai_api_key") or "").strip():
+            _AI_CFG_CACHE = {
+                "api_key": (row.get("ai_api_key") or "").strip(),
+                "base_url": (row.get("ai_base_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip(),
+                "model": (row.get("ai_model") or "qwen-plus").strip(),
+            }
+        else:
+            _AI_CFG_CACHE = None
+    except Exception:
+        _AI_CFG_CACHE = None
+
+
+def get_ai_config_summary():
+    """返回当前中转站摘要（key 脱敏），用于前端显示。"""
+    cfg = _AI_CFG_CACHE
+    if not cfg:
+        return None
+    key_raw = cfg["api_key"] or ""
+    preview = key_raw[:4] + "****" + key_raw[-4:] if len(key_raw) >= 8 else "已配置"
+    return {"base_url": cfg["base_url"], "model": cfg["model"],
+            "preview_key": preview, "has_key": bool(key_raw)}
+
+
+# ---------- AI 在线测试接口 ----------
+
+def ai_test_from_db():
+    """用当前 DB 配置发一次极小请求，验证连通性。返回 {ok, msg, detail, response}."""
+    cfg = _AI_CFG_CACHE
+    if not cfg or not cfg.get("api_key"):
+        return {"ok": False, "msg": "未配置 AI 中转站", "detail": None}
+    try:
+        key = cfg["api_key"]
+        base = cfg["base_url"].rstrip("/")
+        model = cfg.get("model", "qwen-plus")
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": "回复{\\\"ok\\\":true}"}],
+            "temperature": 0.4, "max_tokens": 20,
+            "response_format": {"type": "json_object"},
+        }
+        req = urllib.request.Request(
+            base + "/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        content = data["choices"][0]["message"]["content"]
+        return {"ok": True, "msg": f"连接成功 ({model})",
+                "detail": {"base_url": cfg["base_url"], "model": model},
+                "response": content[:200]}
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        return {"ok": False, "msg": f"HTTP {e.code}: {body}",
+                "detail": {"base_url": cfg["base_url"], "model": cfg.get("model")}}
+    except Exception as e:
+        return {"ok": False, "msg": f"{type(e).__name__}: {e}",
+                "detail": {"base_url": cfg["base_url"], "model": cfg.get("model")}}
 
 
 def _parse_json_response(raw):
@@ -84,15 +161,35 @@ def _question_contains_feature(question, feature_name):
 
 
 def _llm_chat(system, user, max_tokens=600):
-    """调用 OpenAI 兼容接口，返回文本；任何异常都不会向外冒。"""
+    """调用 OpenAI 兼容接口，返回文本；任何异常都不会向外冒。
+    
+    配置优先级：DB 中转站缓存 > 环境变量 OPENAI_* > 默认值
+    
+    DB 中的 ai_api_key 为空时自动降级到环境变量模式，保证服务可用。"""
     global _LAST_AI_STATUS
     try:
-        key = os.environ.get("OPENAI_API_KEY")
+        # 1. 先尝试从 DB 缓存读取（由 app.py before_request 注入）
+        cfg = _AI_CFG_CACHE
+        key = (cfg or {}).get("api_key") if cfg else None
+        base_url = None
+        model = None
+        if key:
+            base_url = cfg.get("base_url")
+            model = cfg.get("model")
+
+        # 2. 如果 DB 没配 key，回退到环境变量
         if not key:
-            _LAST_AI_STATUS = {"ok": False, "msg": "未配置 OPENAI_API_KEY（规则判分）"}
+            key = os.environ.get("OPENAI_API_KEY", "")
+
+        if not key:
+            _LAST_AI_STATUS = {"ok": False, "msg": "未配置 AI API Key（规则判分）"}
             return None
-        base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-        model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+
+        # 3. 确定 endpoint / model
+        if base_url is None:
+            base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        if model is None:
+            model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
         def _do_request(use_json_mode):
             payload = {
@@ -107,7 +204,7 @@ def _llm_chat(system, user, max_tokens=600):
             if use_json_mode:
                 payload["response_format"] = {"type": "json_object"}
             req = urllib.request.Request(
-                base + "/chat/completions",
+                base_url + "/chat/completions",
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             )
