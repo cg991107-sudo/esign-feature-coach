@@ -229,7 +229,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     ai_base_url TEXT DEFAULT 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     ai_model TEXT DEFAULT 'qwen-plus'
 );
-INSERT OR IGNORE INTO app_settings(id) VALUES(1);
+INSERT INTO app_settings(id) VALUES(1) ON CONFLICT(id) DO NOTHING;
 """
 
 # Postgres 版建表语句：AUTOINCREMENT -> SERIAL；时间默认值改用 to_char(now(), ...)
@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     ai_base_url TEXT DEFAULT 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     ai_model TEXT DEFAULT 'qwen-plus'
 );
-INSERT OR IGNORE INTO app_settings(id) VALUES(1);
+INSERT INTO app_settings(id) VALUES(1) ON CONFLICT(id) DO NOTHING;
 """
 
 
