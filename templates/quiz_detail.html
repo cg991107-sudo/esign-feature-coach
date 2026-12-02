@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}考题详情{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <h3 class="fw-bold mb-0">
+    <a href="{{url_for('quiz_page')}}" class="text-decoration-none text-muted"><i class="bi bi-arrow-left"></i></a>
+    考题详情
+  </h3>
+  <div>
+    {% if deadline_ts and q.status=='active' %}
+    <span id="countdown" class="badge bg-warning text-dark me-2">--</span>
+    {% endif %}
+    {% if u and u.role in ('sfr','admin') and q.status=='active' %}
+    <a href="{{url_for('quiz_close',qid=q.id)}}" class="btn btn-outline-danger" onclick="return confirm('确认关闭此考题？关闭后商务无法再抢答')"><i class="bi bi-stop-circle"></i> 关闭考题</a>
+    {% endif %}
+    {% if u and u.role=='admin' %}
+    <form method="post" action="{{url_for('quiz_delete',qid=q.id)}}" style="display:inline" onsubmit="return confirm('⚠️ 确认删除这道考题及全部作答记录？此操作不可恢复。')">
+      <button class="btn btn-outline-danger"><i class="bi bi-trash"></i> 删除考题</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="mb-2">
+      <span class="badge {% if q.status=='active' %}bg-primary{% else %}bg-secondary{% endif %}">{% if q.status=='active' %}进行中{% else %}已关闭{% endif %}</span>
+      {% if q.feature_name %}<span class="badge bg-light text-dark border">{{q.feature_name}}</span>{% endif %}
+      <span class="badge bg-info text-dark">{% if q.quiz_type=='multi' %}多选题{% else %}问答题{% endif %}</span>
+      <span class="badge bg-light text-dark border">出题人：{{q.sfr_name}}</span>
+      {% if q.deadline %}<small class="text-muted ms-2">截止：{{q.deadline}}</small>{% endif %}
+    </div>
+    <h5 class="fw-bold mt-2"><i class="bi bi-question-circle text-primary"></i> {{q.question}}</h5>
+    {% if options_list %}
+    <div class="mt-2 p-2 bg-light rounded">
+      {% for idx, lett, opt in options_list %}
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="choice" value="{{idx}}" id="qd-opt{{idx}}" {% if u and u.role in ('sfr','admin') %}disabled{% endif %}>
+        <label class="form-check-label" for="qd-opt{{idx}}"><b>{{lett}}.</b> {{opt}}</label>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if q.answer_hint and u and u.role in ('sfr','admin') %}
+    <p class="small text-muted mt-2 p-2 bg-light rounded"><i class="bi bi-lightbulb"></i> <strong>参考答案（SFR可见）：</strong>{% if q.quiz_type=='multi' %}{{q.correct_answer or '（未设置）'}}{% else %}{{q.answer_hint}}{% endif %}</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if u and u.role in ('business','admin') and q.status=='active' and not my_answered %}
+<div class="card mb-3 border-success">
+  <div class="card-body">
+    <h6 class="fw-bold"><i class="bi bi-lightning-fill text-success"></i> 我要抢答</h6>
+    {% if options_list %}
+    <form method="post" action="{{url_for('quiz_answer',qid=q.id)}}">
+      <div class="bg-light border rounded p-2">
+        {% for idx, lett, opt in options_list %}
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="choice" value="{{idx}}" id="qb-opt{{idx}}">
+          <label class="form-check-label" for="qb-opt{{idx}}"><b>{{lett}}.</b> {{opt}}</label>
+        </div>
+        {% endfor %}
+      </div>
+      <small class="text-muted d-block mt-2">多选：勾选所有正确选项后提交，系统按正确答案比对自动判分，每题仅一次，发布当天23:59前有效。</small>
+      <button class="btn btn-success mt-2"><i class="bi bi-send"></i> 提交回答</button>
+    </form>
+    {% else %}
+    <form method="post" action="{{url_for('quiz_answer',qid=q.id)}}">
+      <div class="input-group">
+        <input type="text" name="content" class="form-control" placeholder="输入你的回答..." required>
+        <button class="btn btn-success"><i class="bi bi-send"></i> 提交回答</button>
+      </div>
+      <small class="text-muted">每题仅能抢答一次，提交后由 AI 自动判分，发布当天23:59前有效。</small>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span><i class="bi bi-chat-dots"></i>
+      {% if show_others %}抢答记录 ({{answers|length}})
+      {% else %}抢答记录（进行中保密）{% endif %}
+    </span>
+  </div>
+  <div class="card-body">
+    {% if answers %}
+      {% for a in answers %}
+      <div class="answer-box {% if a.is_correct==1 %}correct{% elif a.is_correct==0 %}wrong{% else %}pending{% endif %}">
+        <div class="d-flex justify-content-between align-items-start">
+          <div>
+            <strong>{{a.user_name}}</strong>
+            <small class="text-muted ms-2">{{a.answered_at}}</small>
+            {% if q.quiz_type=='multi' %}
+              {% if a.is_correct==1 %}<span class="badge bg-success ms-1">✓ 得 {{a.score or 0}}/{{q.full_score or 1}} 分</span>
+              {% elif a.is_correct==0 and (a.score or 0)>0 %}<span class="badge bg-warning text-dark ms-1">🌓 部分得 {{a.score or 0}}/{{q.full_score or 1}} 分</span>
+              {% elif a.is_correct==0 %}<span class="badge bg-danger ms-1">✗ 0/{{q.full_score or 1}} 分</span>
+              {% else %}<span class="badge bg-secondary ms-1">待判定</span>{% endif %}
+            {% else %}
+              {% if a.is_correct==1 %}<span class="badge bg-success ms-1">+1分 ✓</span>
+              {% elif a.is_correct==0 %}<span class="badge bg-danger ms-1">✗</span>
+              {% else %}<span class="badge bg-warning text-dark ms-1">待判定</span>{% endif %}
+            {% endif %}
+            {% if a.auto_judged==1 %}<span class="badge bg-info text-dark ms-1">AI判分</span>{% else %}<span class="badge bg-secondary ms-1">人工改判</span>{% endif %}
+          </div>
+          {% if u and u.role in ('sfr','admin') and q.status=='active' %}
+          <div class="btn-group btn-group-sm">
+            <form method="post" action="{{url_for('quiz_judge',qid=q.id,aid=a.id)}}" class="d-inline">
+              <input type="hidden" name="is_correct" value="1"><button class="btn btn-success btn-sm"><i class="bi bi-check-lg"></i> 判对</button>
+            </form>
+            <form method="post" action="{{url_for('quiz_judge',qid=q.id,aid=a.id)}}" class="d-inline">
+              <input type="hidden" name="is_correct" value="0"><button class="btn btn-danger btn-sm"><i class="bi bi-x-lg"></i> 判错</button>
+            </form>
+          </div>
+          {% endif %}
+        </div>
+        <p class="mb-0 mt-1 scenario-text">{{a.content}}</p>
+        {% if a.judge_reason %}<p class="small mt-1 mb-0"><i class="bi bi-robot"></i> <span class="text-info">判分依据：</span>{{a.judge_reason}}</p>{% endif %}
+        {% if a.judged_at %}<small class="text-muted">判定人：{{a.judge_name or '系统'}} · {{a.judged_at}}</small>{% endif %}
+        {% if a.is_correct==0 %}
+        <div class="wrong-explain mt-2 p-2 rounded bg-danger-subtle border border-danger">
+          <div class="fw-bold text-danger"><i class="bi bi-check-circle-fill"></i> 正确答案</div>
+          <p class="mb-1">{{ a.correct_answer or q.answer_hint or '（暂无参考答案）' }}</p>
+          {% if a.wrong_summary %}
+          <div class="fw-bold text-danger mt-2"><i class="bi bi-lightbulb-fill"></i> AI 总结点评</div>
+          <p class="mb-0 small">{{ a.wrong_summary }}</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% if not show_others %}
+      <div class="alert alert-light border mt-3 mb-0"><i class="bi bi-lock-fill text-muted"></i> 其他人的回答将在考题结束后统一公布，避免互相影响抢答。</div>
+      {% endif %}
+    {% else %}
+      {% if show_others %}
+      <div class="empty-state"><i class="bi bi-hourglass-split"></i><p>还没有人抢答，等等看~</p></div>
+      {% else %}
+      <div class="empty-state"><i class="bi bi-lock-fill"></i><p>抢答进行中，回答内容保密。<br>提交你的答案后即可在此查看自己的回答与判分；考题结束后将公布全部作答。</p></div>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<script>
+(function(){
+  var deadline={{ deadline_ts or 0 }};
+  function tick(){
+    var el=document.getElementById('countdown');
+    if(!el||!deadline) return;
+    var remain=deadline-Math.floor(Date.now()/1000);
+    if(remain<=0){ el.textContent='已截止'; el.className='badge bg-danger me-2'; return; }
+    var m=Math.floor(remain/60), s=remain%60;
+    el.textContent='距截止 '+m+'分'+s+'秒';
+  }
+  setInterval(tick,1000); tick();
+})();
+</script>
+{% endblock %}

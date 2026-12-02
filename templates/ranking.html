@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}排行榜{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <h3 class="fw-bold mb-0"><i class="bi bi-bar-chart-fill text-primary"></i> 排行榜</h3>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <span><i class="bi bi-calendar2-check"></i> 每日答题统计</span>
+    <form method="get" class="d-flex gap-2 align-items-center">
+      <label class="small text-muted mb-0" for="stat_day">统计日期</label>
+      <input type="date" id="stat_day" name="day" value="{{stat_day}}" class="form-control form-control-sm">
+      <button class="btn btn-sm btn-primary"><i class="bi bi-search"></i> 查询</button>
+      <a class="btn btn-sm btn-outline-success" href="{{url_for('ranking_export', day=stat_day)}}"><i class="bi bi-download"></i> 导出 CSV</a>
+    </form>
+  </div>
+  <div class="card-body py-2 px-0">
+    <div class="px-3 pb-2 small text-muted">答题用时按当天第一道题提交到最后一道题提交的时间跨度统计；完成时间为当天最后一次提交时间。</div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead><tr><th>商务</th><th class="text-center">答题数</th><th class="text-center">答对数</th><th class="text-center">答题用时</th><th class="text-center">完成时间</th><th class="text-end">当日得分</th></tr></thead>
+        <tbody>
+          {% for s in daily_stats %}
+          <tr>
+            <td class="fw-semibold">{{s.name}}</td>
+            <td class="text-center"><span class="badge {% if s.answered_count %}bg-primary{% else %}bg-light text-dark border{% endif %}">{{s.answered_count}}</span></td>
+            <td class="text-center"><span class="badge {% if s.correct_count %}bg-success{% else %}bg-light text-dark border{% endif %}">{{s.correct_count}}</span></td>
+            <td class="text-center">{{s.duration}}</td>
+            <td class="text-center">{{s.last_answered_at or '-'}}</td>
+            <td class="text-end"><span class="badge bg-primary">{{s.points}} 分</span></td>
+          </tr>
+          {% endfor %}
+          {% if not daily_stats %}
+          <tr><td colspan="6"><div class="empty-state"><i class="bi bi-calendar-x"></i><p>暂无商务人员或答题数据</p></div></td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header"><i class="bi bi-trophy"></i> 商务积分榜</div>
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead><tr><th style="width:50px">排名</th><th>商务</th><th class="text-center">答对</th><th class="text-center">答错</th><th class="text-center">待判</th><th class="text-end">积分</th></tr></thead>
+          <tbody>
+            {% for s in scores %}
+            <tr {% if loop.index<=3 %}class="fw-bold"{% endif %}>
+              <td>
+                {% if loop.index==1 %}<span class="rank-1"><i class="bi bi-trophy-fill"></i> 1</span>
+                {% elif loop.index==2 %}<span class="rank-2">2</span>
+                {% elif loop.index==3 %}<span class="rank-3">3</span>
+                {% else %}{{loop.index}}{% endif %}
+              </td>
+              <td>{{s.name}}</td>
+              <td class="text-center"><span class="badge bg-success">{{s.correct or 0}}</span></td>
+              <td class="text-center"><span class="badge bg-danger">{{s.wrong or 0}}</span></td>
+              <td class="text-center"><span class="badge bg-warning text-dark">{{s.pending or 0}}</span></td>
+              <td class="text-end"><span class="badge bg-primary fs-6">{{s.points or 0}} 分</span></td>
+            </tr>
+            {% endfor %}
+            {% if not scores %}
+            <tr><td colspan="6"><div class="empty-state"><i class="bi bi-trophy"></i><p>暂无积分数据</p></div></td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card mt-4">
+      <div class="card-header"><i class="bi bi-megaphone-fill"></i> SFR 分享榜 <small class="text-muted fs-6">按已分享功能数排名</small></div>
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead><tr><th style="width:50px">排名</th><th>SFR</th><th class="text-center">已分享</th><th class="text-center">已认领</th><th class="text-end">分享进度</th></tr></thead>
+          <tbody>
+            {% for f in sfr_share %}
+            <tr {% if loop.index<=3 %}class="fw-bold"{% endif %}>
+              <td>
+                {% if loop.index==1 %}<span class="rank-1"><i class="bi bi-trophy-fill"></i> 1</span>
+                {% elif loop.index==2 %}<span class="rank-2">2</span>
+                {% elif loop.index==3 %}<span class="rank-3">3</span>
+                {% else %}{{loop.index}}{% endif %}
+              </td>
+              <td>{{f.name}}</td>
+              <td class="text-center"><span class="badge bg-success">{{f.shared_done or 0}}</span></td>
+              <td class="text-center"><span class="badge bg-light text-dark border">{{f.total or 0}}</span></td>
+              <td class="text-end">
+                {% if (f.total or 0) > 0 %}
+                <div class="progress" style="width:90px;display:inline-block"><div class="progress-bar" style="width:{{((f.shared_done or 0)/(f.total or 1)*100)|round(0)}}%"></div></div>
+                <small>{{((f.shared_done or 0)/(f.total or 1)*100)|round(0)}}%</small>
+                {% else %}<span class="text-muted">-</span>{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+            {% if not sfr_share %}
+            <tr><td colspan="5"><div class="empty-state"><i class="bi bi-megaphone"></i><p>暂无 SFR 分享数据</p></div></td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <div class="card-header"><i class="bi bi-book-check"></i> 学习榜</div>
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead><tr><th style="width:50px">排名</th><th>商务</th><th class="text-end">已学</th><th class="text-end">进度</th></tr></thead>
+          <tbody>
+            {% for l in learning %}
+            <tr>
+              <td>{{loop.index}}</td>
+              <td>{{l.name}}</td>
+              <td class="text-end">{{l.learned or 0}}</td>
+              <td class="text-end">
+                {% if total_shared > 0 %}
+                <div class="progress" style="width:80px;display:inline-block"><div class="progress-bar bg-success" style="width:{{((l.learned or 0)/total_shared*100)|round(0)}}%"></div></div>
+                <small>{{((l.learned or 0)/total_shared*100)|round(0)}}%</small>
+                {% else %}-{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><i class="bi bi-info-circle"></i> 积分规则</div>
+      <div class="card-body small">
+        <ul class="mb-0">
+          <li>SFR 在「抢答考核」发布考题（问答 或 多选）</li>
+          <li>商务抢答，每题限答一次</li>
+          <li>问答题：SFR/AI 判定正确 → <strong class="text-success">+1分</strong></li>
+          <li>多选题：每个正确答案 1 分，<strong>选中且正确就得分</strong>（如答案 ABD=3分，选中 AB=2分）</li>
+          <li>回答错误不额外扣分</li>
+          <li>积分实时更新，排行榜按总分自动排序</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

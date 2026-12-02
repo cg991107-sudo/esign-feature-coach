@@ -1410,13 +1410,8 @@ def quiz_reinforce_generate():
 
 @app.route("/health")
 def health_check():
-    """Render 健康检查：不依赖登录、不访问 AI，确保负载均衡认为服务已就绪。
-
-    同时返回构建标识，便于确认线上实际运行的是哪个版本的代码。
-    """
-    import os as _os
-    build = (_os.environ.get("RENDER_GIT_COMMIT") or "dev")[:7]
-    return jsonify({"status": "ok", "build": build, "ai_json_fix": True})
+    """Render 健康检查：不依赖登录、不访问 AI，确保负载均衡认为服务已就绪。"""
+    return "ok", 200
 
 
 @app.route("/api/ai-test")
