@@ -2015,8 +2015,9 @@ def _refresh_ai_cfg():
             db = get_db()
             from ai_helper import refresh_ai_cache
             refresh_ai_cache(db)
-        except Exception:
-            pass
+        except Exception as e:
+            # 记录日志而非静默吞掉，否则配置读不到时无从排查
+            app.logger.warning("刷新 AI 配置缓存失败: %s: %s", type(e).__name__, e)
 
 # ai-hub 知识库缓存目录（指向数据持久化目录）
 try:

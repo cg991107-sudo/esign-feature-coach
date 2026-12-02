@@ -40,15 +40,26 @@ def refresh_ai_cache(db):
         row = db.execute(
             "SELECT ai_api_key, ai_base_url, ai_model FROM app_settings WHERE id=1"
         ).fetchone()
-        if row and (row.get("ai_api_key") or "").strip():
-            _AI_CFG_CACHE = {
-                "api_key": (row.get("ai_api_key") or "").strip(),
-                "base_url": (row.get("ai_base_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip(),
-                "model": (row.get("ai_model") or "qwen-plus").strip(),
-            }
-        else:
+        if row is None:
             _AI_CFG_CACHE = None
-    except Exception:
+            return
+
+        # sqlite3.Row / psycopg2 的 DictRow 都不支持 .get()，统一转字典后取值
+        row = dict(row)
+        api_key = (row.get("ai_api_key") or "").strip()
+        if not api_key:
+            _AI_CFG_CACHE = None
+            return
+        _AI_CFG_CACHE = {
+            "api_key": api_key,
+            "base_url": (row.get("ai_base_url") or "").strip()
+                        or "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "model": (row.get("ai_model") or "").strip() or "qwen-plus",
+        }
+    except Exception as e:
+        # 记录真实原因，避免配置读不到时无从排查
+        print(f"[ai_helper] refresh_ai_cache 失败: {type(e).__name__}: {e}",
+              file=sys.stderr, flush=True)
         _AI_CFG_CACHE = None
 
 
