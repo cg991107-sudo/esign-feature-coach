@@ -687,7 +687,9 @@ def settings_page():
     u = current_user()
     db = get_db()
     row = db.execute("SELECT * FROM app_settings WHERE id=1").fetchone()
-    if not row:
+    if row:
+        row = dict(row)
+    else:
         row = {"ai_api_key": None, "ai_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
                "ai_model": "qwen-plus"}
     # 预览时脱敏显示 key（保留前4+星号）
