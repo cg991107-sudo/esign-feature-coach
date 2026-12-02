@@ -1,11 +1,12 @@
 # Render 部署配置 (Blueprint)
 # 用法：在 Render 控制台 New → Blueprint → 连接本仓库，自动按此配置创建服务
+# 当前套餐：Web Starter ($7) + Database Basic ($6) ≈ $13.55/月
 services:
   - type: web
     name: esign-feature-coach
     runtime: python
     region: singapore          # 亚太节点，国内访问延迟更低
-    plan: free                 # 免费版即可运行；如需数据持久化请升级 Starter 并在控制台挂载磁盘
+    plan: starter              # 付费版，不休眠，无冷启动
     branch: main
     buildCommand: |
       curl -fsSL https://asset.tsign.cn/ai-hub/install.sh | bash
@@ -30,13 +31,12 @@ services:
       - key: OPENAI_MODEL
         value: gpt-4o-mini  # 按所用端点支持的模型填写（如 deepseek-chat）
 
-# 持久化数据库：免费 Postgres（数据不会因服务休眠/重新部署而丢失）
-# 升级套餐后可改为 basic/paid 计划以提升性能与容量
+# 持久化数据库：Basic 计划（5GB 存储，自动备份）
 databases:
   - name: coach-db
     databaseName: coach
     user: coach
     region: singapore
-    plan: free
+    plan: basic              # 付费版，5GB 存储，自动备份，不过期
     postgresMajorVersion: "16"
 
