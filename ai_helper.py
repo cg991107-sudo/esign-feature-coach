@@ -77,44 +77,120 @@ def get_ai_config_summary():
 # ---------- AI 在线测试接口 ----------
 
 def ai_test_from_db():
-    """用当前 DB 配置发一次极小请求，验证连通性。返回 {ok, msg, detail, response}."""
+    """用当前 DB 配置发一次极小请求，验证连通性。返回 {ok, msg, detail, response}.
+
+    诊断分层：DNS 解析 → TCP 连通 → HTTP 请求，逐层给出可定位的失败原因，
+    避免只返回一句 "timed out" 无法判断问题在域名、网络还是凭证。
+    """
     cfg = _AI_CFG_CACHE
     if not cfg or not cfg.get("api_key"):
         return {"ok": False, "msg": "未配置 AI 中转站", "detail": None}
+
+    base = (cfg.get("base_url") or "").rstrip("/")
+    model = cfg.get("model", "qwen-plus")
+    key = cfg["api_key"]
+    detail = {"base_url": base, "model": model}
+
+    # 配置形状校验：Base URL 必须是完整 http(s) 地址
+    if not base:
+        return {"ok": False, "msg": "Base URL 为空，请填写完整地址，例如 https://api.deepseek.com/v1",
+                "detail": detail}
+    if not base.startswith(("http://", "https://")):
+        return {"ok": False,
+                "msg": f"Base URL 必须以 http:// 或 https:// 开头，当前是「{base}」",
+                "detail": detail}
+    # 常见误填：把完整接口路径也填进来了
+    if "/chat/completions" in base:
+        return {"ok": False,
+                "msg": "Base URL 不要包含 /chat/completions，只填到 /v1 这一层即可",
+                "detail": detail}
+
+    # ---- 第一层：DNS 解析 + 端口连通性预检 ----
     try:
-        key = cfg["api_key"]
-        base = cfg["base_url"].rstrip("/")
-        model = cfg.get("model", "qwen-plus")
+        from urllib.parse import urlparse
+        import socket
+        parsed = urlparse(base)
+        host = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if not host:
+            return {"ok": False, "msg": f"无法从 Base URL 解析出域名：「{base}」", "detail": detail}
+        try:
+            ip = socket.gethostbyname(host)
+        except socket.gaierror as e:
+            return {"ok": False,
+                    "msg": f"域名解析失败：{host} 无法解析（{e}）。请检查域名拼写，"
+                           f"或该域名是否只在内网可达。",
+                    "detail": {**detail, "stage": "dns", "host": host}}
+        # 内网地址从公网服务器必然连不通，提前给明确提示
+        is_private = (ip.startswith(("10.", "192.168.", "127.", "169.254."))
+                      or ip.startswith("172.16.") or ip.startswith("172.17.")
+                      or ip.startswith("172.18.") or ip.startswith("172.19.")
+                      or any(ip.startswith(f"172.{n}.") for n in range(20, 32)))
+        try:
+            with socket.create_connection((host, port), timeout=8):
+                pass
+        except (socket.timeout, OSError) as e:
+            hint = ""
+            if is_private:
+                hint = (f"该地址解析到内网 IP {ip}，运行在 Render（新加坡）的服务器"
+                        f"无法访问你的内网/本机。")
+            return {"ok": False,
+                    "msg": f"TCP 连接 {host}:{port} 失败（{e}）。{hint}"
+                           f"可能原因：服务未启动、端口未开放、防火墙拦截，"
+                           f"或地址只在内网可达。",
+                    "detail": {**detail, "stage": "tcp", "host": host, "ip": ip, "port": port}}
+    except Exception as e:
+        # 预检本身出错不阻断，继续尝试真实请求
+        print(f"[ai_helper] 连通性预检异常: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+    # ---- 第二层：真实 HTTP 请求 ----
+    try:
+        # 阿里云百炼（以及部分兼容端点）要求：启用 response_format=json_object 时，
+        # messages 中必须出现 "json" 字样，否则报 400。这里显式带上。
         payload = {
             "model": model,
-            "messages": [{"role": "user", "content": "请仅回复 OK"}],
-            "temperature": 0.1, "max_tokens": 8,
+            "messages": [{"role": "user",
+                          "content": "请只输出一个 json 对象，形如 {\"ok\":true}"}],
+            "temperature": 0.4, "max_tokens": 20,
+            "response_format": {"type": "json_object"},
         }
         req = urllib.request.Request(
             base + "/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         content = data["choices"][0]["message"]["content"]
-        return {"ok": True, "msg": f"连接成功 ({model})",
-                "detail": {"base_url": cfg["base_url"], "model": model},
+        return {"ok": True, "msg": f"连接成功 ({model})", "detail": detail,
                 "response": content[:200]}
-    except (TimeoutError, OSError) as e:
-        return {"ok": False, "msg": f"中转站连接超时或网络不可达：{type(e).__name__}: {e}",
-                "detail": {"base_url": cfg["base_url"], "model": cfg.get("model")}}
     except urllib.error.HTTPError as e:
         body = ""
         try:
             body = e.read().decode("utf-8", errors="ignore")[:300]
         except Exception:
             pass
-        return {"ok": False, "msg": f"HTTP {e.code}: {body}",
-                "detail": {"base_url": cfg["base_url"], "model": cfg.get("model")}}
+        hint = ""
+        if e.code == 400 and "json" in body.lower() and "response_format" in body.lower():
+            hint = ("该端点启用 JSON 模式时要求提示词中出现 json 字样，"
+                    "如仍失败请在设置页把模型换成支持 JSON 模式的版本。")
+        elif e.code == 401:
+            hint = "API Key 无效或未被中转站接受。"
+        elif e.code == 403:
+            hint = "Key 无权限访问该模型，或中转站在拒绝本服务端 IP。"
+        elif e.code == 404:
+            hint = "接口路径不存在，检查 Base URL 是否要带 /v1。"
+        elif e.code == 429:
+            hint = "请求过于频繁或额度用尽。"
+        elif 500 <= e.code < 600:
+            hint = "中转站内部错误，检查其后端渠道是否可用。"
+        return {"ok": False, "msg": f"HTTP {e.code}: {body} {hint}".strip(),
+                "detail": {**detail, "stage": "http", "status": e.code}}
     except Exception as e:
-        return {"ok": False, "msg": f"{type(e).__name__}: {e}",
-                "detail": {"base_url": cfg["base_url"], "model": cfg.get("model")}}
+        return {"ok": False,
+                "msg": f"{type(e).__name__}: {e}（TCP 已通但 HTTP 请求未完成，"
+                       f"可能是中转站响应过慢、返回了非标准数据，或 TLS 握手失败）",
+                "detail": {**detail, "stage": "http"}}
 
 
 def _parse_json_response(raw):
@@ -205,16 +281,22 @@ def _llm_chat(system, user, max_tokens=600):
             model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
         def _do_request(use_json_mode):
+            sys_content = system
+            user_content = user
             payload = {
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
+                    {"role": "system", "content": sys_content},
+                    {"role": "user", "content": user_content},
                 ],
                 "temperature": 0.4,
                 "max_tokens": max_tokens,
             }
             if use_json_mode:
+                # 阿里云百炼等端点要求：启用 json_object 时提示词中必须出现 "json" 字样，
+                # 否则直接 400。这里在缺失时补一句，避免整次调用失败。
+                if "json" not in (sys_content + user_content).lower():
+                    payload["messages"][-1]["content"] = user_content + "\n\n请只输出 json，不要额外文字。"
                 payload["response_format"] = {"type": "json_object"}
             req = urllib.request.Request(
                 base_url + "/chat/completions",
